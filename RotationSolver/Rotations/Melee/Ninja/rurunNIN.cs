@@ -44,35 +44,38 @@ public sealed class rurunNIN : NinjaRotation
     private DateTime _stepStart = DateTime.UtcNow;
     private int _ninkiAtStep;
     private int _raijuAtStep;
+    private string _skipped = "";
 
-    private IBaseAction RaijuAction => BuffRushForked ? ForkedRaijuPvE : FleetingRaijuPvE;
+    // Forked Raiju only when RSR allows it right now; otherwise Fleeting Raiju
+    private IBaseAction RaijuAction =>
+        BuffRushForked && ForkedRaijuPvE.CanUse(out _) ? ForkedRaijuPvE : FleetingRaijuPvE;
 
     // Buff Rush: Suiton > Kassatsu > SE > Dokumori > GS > Bunshin + Kunai's Bane > Hyosho > DWaD > Raiton
     // > TCJ (Fuma/Raiton/Suiton) > Meisui > Raiju > Bhava/Zesho + Tenri > Raiton > Raiju x2 > Phantom > AC > Bhava
     private List<Step> BuildSteps() => new()
     {
         new(StepKind.Ninjutsu, () => SuitonPvE, 12),
-        new(StepKind.Ability, () => KassatsuPvE, 2),
+        new(StepKind.Ability, () => KassatsuPvE, 3),
         new(StepKind.Gcd, () => SpinningEdgePvE, 5),
-        new(StepKind.Ability, () => DokumoriPvE, 2),
+        new(StepKind.Ability, () => DokumoriPvE, 4, skipChecks: true),
         new(StepKind.Gcd, () => GustSlashPvE, 5),
-        new(StepKind.Ability, () => BunshinPvE, 2, spendsNinki: true),
-        new(StepKind.Ability, () => KunaisBanePvE, 2, skipChecks: true),
+        new(StepKind.Ability, () => BunshinPvE, 3, spendsNinki: true),
+        new(StepKind.Ability, () => KunaisBanePvE, 3, skipChecks: true),
         new(StepKind.Ninjutsu, () => HyoshoRanryuPvE, 12),
-        new(StepKind.Ability, () => DreamWithinADreamPvE, 2),
+        new(StepKind.Ability, () => DreamWithinADreamPvE, 3),
         new(StepKind.Ninjutsu, () => RaitonPvE, 12),
-        new(StepKind.Ability, () => TenChiJinPvE, 2),
+        new(StepKind.Ability, () => TenChiJinPvE, 3),
         new(StepKind.TenChiJin, () => TenChiJinPvE, 8),
-        new(StepKind.Ability, () => MeisuiPvE, 2),
+        new(StepKind.Ability, () => MeisuiPvE, 3),
         new(StepKind.Gcd, () => RaijuAction, 5, spendsRaiju: true),
-        new(StepKind.Ability, () => BhavacakraPvE, 2, spendsNinki: true),
-        new(StepKind.Ability, () => TenriJindoPvE, 2),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true),
+        new(StepKind.Ability, () => TenriJindoPvE, 3),
         new(StepKind.Ninjutsu, () => RaitonPvE, 12),
         new(StepKind.Gcd, () => RaijuAction, 5, spendsRaiju: true),
         new(StepKind.Gcd, () => RaijuAction, 5, spendsRaiju: true),
         new(StepKind.Gcd, () => PhantomKamaitachiPvE, 5),
         new(StepKind.Gcd, () => ArmorCrushPvE, 5),
-        new(StepKind.Ability, () => BhavacakraPvE, 2, spendsNinki: true),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true),
     };
 
     private Step? CurrentStep =>
@@ -92,6 +95,7 @@ public sealed class rurunNIN : NinjaRotation
     public override void DisplayRotationStatus()
     {
         ImGui.Text($"Opener: {_state}, step {_step}/{_steps?.Count ?? 0}");
+        ImGui.Text($"Skipped steps: {_skipped}");
         ImGui.Text($"Ninjutsu aim: {_ninActionAim}");
         ImGui.Text($"Ninjutsu ID: {AdjustId(ActionID.NinjutsuPvE)}");
     }
@@ -166,6 +170,7 @@ public sealed class rurunNIN : NinjaRotation
                 _steps ??= BuildSteps();
                 _state = OpenerState.Running;
                 _step = 0;
+                _skipped = "";
                 StartStep();
             }
             else
@@ -183,8 +188,14 @@ public sealed class rurunNIN : NinjaRotation
 
         var s = _steps[_step];
         bool timedOut = (DateTime.UtcNow - _stepStart).TotalSeconds > s.Timeout;
+        bool complete = IsStepComplete(s);
 
-        if (IsStepComplete(s) || timedOut)
+        if (!complete && timedOut)
+        {
+            _skipped += $"[{_step}] {s.Action()} ";
+        }
+
+        if (complete || timedOut)
         {
             AdvanceStep();
             return;
