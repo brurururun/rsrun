@@ -469,10 +469,11 @@ public partial class ScholarRotation
 
 	}
 
-	static partial void ModifyBiolysisPvP(ref ActionSetting setting)
-	{
-
-	}
+static partial void ModifyBiolysisPvP(ref ActionSetting setting)
+{
+    setting.IsFriendly = false;
+    setting.TargetStatusProvide = [StatusID.Biolysis_3089];
+}
 
 	static partial void ModifyChainStratagemPvP(ref ActionSetting setting)
 	{
@@ -511,16 +512,15 @@ public partial class ScholarRotation
 
 	}
 
-	static partial void ModifyDeploymentTacticsPvP(ref ActionSetting setting)
-	{
-		setting.CreateConfig = () => new ActionConfig()
-		{
-			AoeCount = 1,
-		};
-		setting.IsFriendly = false;
-		setting.TargetStatusNeed = [StatusID.Biolysis_3089];
-		setting.StatusProvide = [StatusID.Biolysis_3089];
-	}
+static partial void ModifyDeploymentTacticsPvP(ref ActionSetting setting)
+{
+    setting.CreateConfig = () => new ActionConfig()
+    {
+        AoeCount = 1,
+    };
+    setting.IsFriendly = false;
+    setting.TargetStatusNeed = [StatusID.Biolysis_3089];
+}
 
 	static partial void ModifyExpedientPvP(ref ActionSetting setting)
 	{
