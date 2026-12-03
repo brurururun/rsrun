@@ -77,7 +77,7 @@ public sealed class rurunNIN : NinjaRotation
     private bool KunaisBaneReadySoon =>
         !KunaisBanePvE.Cooldown.IsCoolingDown || KunaisBanePvE.Cooldown.WillHaveOneCharge(OpenerReadyWindow);
 
-    private static int RaijuStacks => StatusHelper.PlayerStatusStack(true, StatusID.RaijuReady);
+    private static new int RaijuStacks => StatusHelper.PlayerStatusStack(true, StatusID.RaijuReady);
     private bool HasTenCharge => TenPvE.Cooldown.CurrentCharges > 0 || HasKassatsu;
 
     // Forked Raiju only when RSR allows it right now; otherwise Fleeting Raiju
