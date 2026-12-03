@@ -1,7 +1,7 @@
 namespace RotationSolver.Rotations.Melee.Ninja;
 
 [Rotation("rurunNIN", CombatType.PvE, GameVersion = "7.58", RotationType = RotationType.Reborn, Description =
-"Personal Ninja rotation. Buff Rush opener, scripted odd (1m) and even (2m) burst windows, Suiton prep, Kassatsu/Hyosho, Ninki rules, uptime tools and combo filler.")]
+"Personal Ninja rotation. Buff Rush opener, scripted odd (1m) and even (2m) burst windows, Suiton prep, Kassatsu/Hyosho, Ninki rules, positionals, uptime tools and combo filler.")]
 [SourceCode(Path = "main/Rotations/Melee/Ninja/rurunNIN.cs")]
 public sealed class rurunNIN : NinjaRotation
 {
@@ -29,11 +29,14 @@ public sealed class rurunNIN : NinjaRotation
     // Minimum seconds between two scripted windows (guards against re-triggering a failed window)
     private const double MinWindowGap = 25;
 
-    // An oGCD step is skipped when its ability won't be off cooldown within this many seconds
+    // An oGCD step is skipped when its ability was unavailable at step start and won't be back within this many seconds
     private const float AbilityWaitWindow = 1.5f;
 
     // An oGCD step holds the filler GCD for at most this many seconds
     private const double AbilityHoldSeconds = 1.5;
+
+    // A ninjutsu aim that never started is dropped after this many seconds
+    private const double StaleAimSeconds = 4;
 
     private sealed class Step
     {
@@ -72,6 +75,7 @@ public sealed class rurunNIN : NinjaRotation
     private int _ninkiAtStep;
     private int _raijuAtStep;
     private int _gcdCountAtStep;
+    private bool _cdAtStart;
     private string _skipped = "";
     private bool _wasDead;
     private bool _realign;
@@ -79,11 +83,14 @@ public sealed class rurunNIN : NinjaRotation
     private int _gcdCount;
     private float _prevWeaponRemain;
     private DateTime _aimSince = DateTime.UtcNow;
+    private string _clearReason = "";
 
     private bool KunaisBaneReadySoon =>
         !KunaisBanePvE.Cooldown.IsCoolingDown || KunaisBanePvE.Cooldown.WillHaveOneCharge(OpenerReadyWindow);
 
     private static new int RaijuStacks => StatusHelper.PlayerStatusStack(true, StatusID.RaijuReady);
+
+    private bool HasTenCharge => TenPvE.Cooldown.CurrentCharges >= 1;
 
     // Forked Raiju only when RSR allows it right now; otherwise Fleeting Raiju
     private IBaseAction RaijuAction =>
@@ -129,10 +136,10 @@ public sealed class rurunNIN : NinjaRotation
         new(StepKind.Ability, () => KunaisBanePvE, 3, skipChecks: true),
         new(StepKind.Ninjutsu, () => HyoshoRanryuPvE, 12, needs: () => HasKassatsu),
         new(StepKind.Ability, () => DreamWithinADreamPvE, 3),
-        new(StepKind.Ninjutsu, () => RaitonPvE, 8),
+        new(StepKind.Ninjutsu, () => RaitonPvE, 8, needs: () => HasTenCharge),
         new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
         new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
-        new(StepKind.Ninjutsu, () => RaitonPvE, 8),
+        new(StepKind.Ninjutsu, () => RaitonPvE, 8, needs: () => HasTenCharge),
         new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
         new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
         new(StepKind.Filler, null, 5, preferPhantom: true),
@@ -148,7 +155,7 @@ public sealed class rurunNIN : NinjaRotation
         new(StepKind.Ability, () => KunaisBanePvE, 3, skipChecks: true),
         new(StepKind.Ninjutsu, () => HyoshoRanryuPvE, 12, needs: () => HasKassatsu),
         new(StepKind.Ability, () => DreamWithinADreamPvE, 3),
-        new(StepKind.Ninjutsu, () => RaitonPvE, 8),
+        new(StepKind.Ninjutsu, () => RaitonPvE, 8, needs: () => HasTenCharge),
         new(StepKind.Ability, () => TenChiJinPvE, 3),
         new(StepKind.TenChiJin, () => TenChiJinPvE, 8),
         new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki > 50),
@@ -156,7 +163,7 @@ public sealed class rurunNIN : NinjaRotation
         new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
         new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
         new(StepKind.Ability, () => TenriJindoPvE, 3),
-        new(StepKind.Ninjutsu, () => RaitonPvE, 8),
+        new(StepKind.Ninjutsu, () => RaitonPvE, 8, needs: () => HasTenCharge),
         new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
         new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
         new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
@@ -188,6 +195,8 @@ public sealed class rurunNIN : NinjaRotation
         ImGui.Text($"Realign pending: {_realign}");
         ImGui.Text($"Ninjutsu aim: {_ninActionAim}");
         ImGui.Text($"Ninjutsu ID: {AdjustId(ActionID.NinjutsuPvE)}");
+        ImGui.Text($"Executing mudra: {IsExecutingMudra}");
+        ImGui.Text($"Last aim clear: {_clearReason}");
         ImGui.Text($"GCD count: {_gcdCount}");
         ImGui.Text($"Ten charges: {TenPvE.Cooldown.CurrentCharges}/{TenPvE.Cooldown.MaxCharges} | Kassatsu: {HasKassatsu}");
         ImGui.Text($"NoNinjutsu: {NoNinjutsu} | ShadowWalker: {IsShadowWalking} | KB on target: {InTrickAttack}");
@@ -213,10 +222,11 @@ public sealed class rurunNIN : NinjaRotation
         }
     }
 
-    private void ClearNinjutsu()
+    private void ClearNinjutsu(string why = "")
     {
         if (_ninActionAim != null)
         {
+            _clearReason = $"{_ninActionAim} <- {why}";
             _lastNinActionAim = _ninActionAim;
             _ninActionAim = null;
         }
@@ -229,7 +239,7 @@ public sealed class rurunNIN : NinjaRotation
             || (_ninActionAim == HyoshoRanryuPvE && IsLastGCD(false, HyoshoRanryuPvE))
             || (_ninActionAim == HyoshoRanryuPvE && !HasKassatsu))
         {
-            ClearNinjutsu();
+            ClearNinjutsu("finished");
         }
     }
     #endregion
@@ -255,11 +265,11 @@ public sealed class rurunNIN : NinjaRotation
             return;
         }
 
-        // Suiton prep: Kunai's Bane under SuitonPrepWindow seconds away (or ready), and no Shadow Walker yet
+        // Suiton prep: Kunai's Bane under SuitonPrepWindow seconds away (or ready), no Shadow Walker yet, and a mudra charge available
         bool kunaiNear = KunaisBanePvE.EnoughLevel
             && (!KunaisBanePvE.Cooldown.IsCoolingDown || KunaisBanePvE.Cooldown.WillHaveOneCharge(SuitonPrepWindow));
 
-        if (SuitonPvE.EnoughLevel && kunaiNear && !IsShadowWalking)
+        if (SuitonPvE.EnoughLevel && kunaiNear && !IsShadowWalking && HasTenCharge)
         {
             SetNinjutsu(SuitonPvE);
         }
@@ -348,10 +358,10 @@ public sealed class rurunNIN : NinjaRotation
 
         if (_state == OpenerState.Done && HasHostilesInMaxRange)
         {
-            // Drop a stale ninjutsu aim (for example no Ten charge available)
-            if (_ninActionAim != null && NoActiveNinjutsu && (DateTime.UtcNow - _aimSince).TotalSeconds > 8)
+            // Drop an aim that never started (for example no Ten charge available)
+            if (_ninActionAim != null && NoActiveNinjutsu && (DateTime.UtcNow - _aimSince).TotalSeconds > StaleAimSeconds)
             {
-                ClearNinjutsu();
+                ClearNinjutsu("stale aim");
             }
 
             if (UseBurstWindows)
@@ -370,7 +380,7 @@ public sealed class rurunNIN : NinjaRotation
     {
         _state = OpenerState.Waiting;
         _step = 0;
-        ClearNinjutsu();
+        ClearNinjutsu("reset");
     }
 
     // Starts an odd or even window when Kunai's Bane is ready and Shadow Walker is up
@@ -435,6 +445,13 @@ public sealed class rurunNIN : NinjaRotation
         }
 
         var s = _steps[_step];
+
+        // Never skip or time out a ninjutsu step while its mudras are mid-way
+        if (s.Kind == StepKind.Ninjutsu && (!NoActiveNinjutsu || IsExecutingMudra))
+        {
+            return;
+        }
+
         double age = (DateTime.UtcNow - _stepStart).TotalSeconds;
         bool timedOut = age > s.Timeout;
         bool complete = IsStepComplete(s, age);
@@ -449,7 +466,7 @@ public sealed class rurunNIN : NinjaRotation
                 return;
             }
 
-            if (s.Kind == StepKind.Ability && s.Action != null && age > 0.3 && OnCooldownForGood(s.Action()))
+            if (s.Kind == StepKind.Ability && s.Action != null && _cdAtStart && age > 0.3)
             {
                 _skipped += $"[{_step}] {StepName(s)}(cd) ";
                 AdvanceStep();
@@ -481,12 +498,15 @@ public sealed class rurunNIN : NinjaRotation
         _ninkiAtStep = Ninki;
         _raijuAtStep = RaijuStacks;
         _gcdCountAtStep = _gcdCount;
+
+        var cur = _steps != null && _step < _steps.Count ? _steps[_step] : null;
+        _cdAtStart = cur is { Kind: StepKind.Ability, Action: not null } && OnCooldownForGood(cur.Action());
     }
 
     private void AdvanceStep()
     {
         _step++;
-        ClearNinjutsu();
+        ClearNinjutsu("step advance");
 
         if (_steps == null || _step >= _steps.Count)
         {
@@ -566,7 +586,7 @@ public sealed class rurunNIN : NinjaRotation
             : a.CanUse(out act);
     }
 
-    // Filler oGCDs: leftover burst oGCDs while Kunai's Bane is on the target, Kassatsu on cooldown,
+    // Filler oGCDs: leftover burst oGCDs while Kunai's Bane is on the target, Kassatsu under Shadow Walker,
     // Bunshin on cooldown (not right before burst), Bhavacakra to avoid overcapping Ninki
     private bool FillerAbilities(IAction nextGCD, out IAction? act)
     {
@@ -606,7 +626,8 @@ public sealed class rurunNIN : NinjaRotation
             }
         }
 
-        if (!HasKassatsu && KassatsuPvE.CanUse(out act))
+        // Kassatsu only under Shadow Walker, so a Suiton can't burn it
+        if (!HasKassatsu && IsShadowWalking && KassatsuPvE.CanUse(out act))
         {
             return true;
         }
@@ -644,7 +665,7 @@ public sealed class rurunNIN : NinjaRotation
                 return true;
             }
 
-            ClearNinjutsu();
+            ClearNinjutsu("rabbit medium");
         }
 
         return false;
@@ -698,7 +719,7 @@ public sealed class rurunNIN : NinjaRotation
 
         if (RabbitMediumCurrent)
         {
-            ClearNinjutsu();
+            ClearNinjutsu("rabbit medium");
             return false;
         }
 
@@ -736,7 +757,7 @@ public sealed class rurunNIN : NinjaRotation
 
         if (RabbitMediumCurrent)
         {
-            ClearNinjutsu();
+            ClearNinjutsu("rabbit medium");
             return false;
         }
 
@@ -769,7 +790,7 @@ public sealed class rurunNIN : NinjaRotation
 
         if (RabbitMediumCurrent)
         {
-            ClearNinjutsu();
+            ClearNinjutsu("rabbit medium");
             return false;
         }
 
@@ -926,7 +947,7 @@ public sealed class rurunNIN : NinjaRotation
         return SpinningEdgePvE.CanUse(out act);
     }
 
-    // Build Kazematoi with Armor Crush; build a little extra before burst so Aeolian Edge fits inside Kunai's Bane
+    // Build Kazematoi with Armor Crush (extra before burst so Aeolian Edge fits in Kunai's Bane), preferring the right positional
     private bool ComboFinisher(out IAction? act)
     {
         act = null;
@@ -935,14 +956,52 @@ public sealed class rurunNIN : NinjaRotation
             && (!KunaisBanePvE.Cooldown.IsCoolingDown || KunaisBanePvE.Cooldown.WillHaveOneCharge(25));
 
         int want = _state != OpenerState.Running && approaching ? 2 : 1;
-        bool shouldBuild = ArmorCrushPvE.EnoughLevel && Kazematoi < want && Kazematoi <= 3;
+        bool wantBuild = ArmorCrushPvE.EnoughLevel && Kazematoi < want && Kazematoi <= 3;
 
-        if (shouldBuild && ArmorCrushPvE.CanUse(out act))
+        if (!ArmorCrushPvE.EnoughLevel)
+        {
+            return AeolianEdgePvE.EnoughLevel && AeolianEdgePvE.CanUse(out act);
+        }
+
+        var aeTarget = AeolianEdgePvE.Target.Target;
+        var acTarget = ArmorCrushPvE.Target.Target;
+        bool aeRear = aeTarget != null && CanHitPositional(EnemyPositional.Rear, aeTarget);
+        bool acFlank = acTarget != null && CanHitPositional(EnemyPositional.Flank, acTarget);
+
+        // No Kazematoi: always build
+        if (Kazematoi == 0 && ArmorCrushPvE.CanUse(out act))
         {
             return true;
         }
 
-        return AeolianEdgePvE.EnoughLevel && AeolianEdgePvE.CanUse(out act);
+        // Prefer the finisher whose positional we are on
+        if (wantBuild && acFlank && ArmorCrushPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        if (Kazematoi > 0 && aeRear && AeolianEdgePvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        if (Kazematoi < 4 && acFlank && ArmorCrushPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        // Not on either positional: still take the finisher we want
+        if (wantBuild && ArmorCrushPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        if (Kazematoi > 0 && AeolianEdgePvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        return Kazematoi < 4 && ArmorCrushPvE.CanUse(out act);
     }
     #endregion
 }
