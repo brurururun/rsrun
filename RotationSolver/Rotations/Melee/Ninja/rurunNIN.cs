@@ -1,7 +1,7 @@
 namespace RotationSolver.Rotations.Melee.Ninja;
 
 [Rotation("rurunNIN", CombatType.PvE, GameVersion = "7.58", RotationType = RotationType.Reborn, Description =
-"Personal Ninja rotation. Currently runs the Spinning Edge, Gust Slash, Aeolian Edge/Armor Crush combo with Kazematoi management.")]
+"Personal Ninja rotation. Single-target combo filler with Kazematoi management.")]
 [SourceCode(Path = "main/Rotations/Melee/Ninja/rurunNIN.cs")]
 public sealed class rurunNIN : NinjaRotation
 {
@@ -15,24 +15,13 @@ public sealed class rurunNIN : NinjaRotation
             return base.GeneralGCD(out act);
         }
 
-        // Combo finisher: pick Armor Crush or Aeolian Edge based on Kazematoi
-        if (ComboFinisher(out act))
+        // Single-target 1-2-3
+        if (SingleTargetCombo(out act))
         {
             return true;
         }
 
-        // Combo step 2, then step 1
-        if (GustSlashPvE.CanUse(out act))
-        {
-            return true;
-        }
-
-        if (SpinningEdgePvE.CanUse(out act))
-        {
-            return true;
-        }
-
-        // Out of melee range: keep GCD rolling
+        // Out of melee range: keep the GCD rolling
         if (ThrowingDaggerPvE.CanUse(out act))
         {
             return true;
@@ -41,21 +30,39 @@ public sealed class rurunNIN : NinjaRotation
         return base.GeneralGCD(out act);
     }
 
-    private bool ComboFinisher(out IAction? act)
+    private bool SingleTargetCombo(out IAction? act)
     {
         act = null;
 
-        bool hasArmorCrush = ArmorCrushPvE.EnoughLevel;
-
-        // Armor Crush grants 2 stacks, so only use it with room for both
-        bool wantArmorCrush = hasArmorCrush && Kazematoi <= 3 && Kazematoi == 0;
-
-        if (wantArmorCrush && ArmorCrushPvE.CanUse(out act))
+        // Step 3: finisher
+        if (ComboFinisher(out act))
         {
             return true;
         }
 
-        // Spend a stack (or just use it as the only finisher at low level)
-        return AeolianEdgePvE.CanUse(out act);
+        // Step 2: Gust Slash
+        if (GustSlashPvE.EnoughLevel && GustSlashPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        // Step 1: Spinning Edge
+        return SpinningEdgePvE.CanUse(out act);
+    }
+
+    private bool ComboFinisher(out IAction? act)
+    {
+        act = null;
+
+        // Armor Crush (lv 54) builds 2 Kazematoi; only build when empty so we never overcap
+        bool shouldBuild = ArmorCrushPvE.EnoughLevel && Kazematoi == 0;
+
+        if (shouldBuild && ArmorCrushPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        // Aeolian Edge (lv 26) spends a stack, or is the only finisher below level 54
+        return AeolianEdgePvE.EnoughLevel && AeolianEdgePvE.CanUse(out act);
     }
 }
