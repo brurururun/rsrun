@@ -4,48 +4,57 @@ namespace RotationSolver.Rotations.Melee.Ninja;
 [SourceCode(Path = "main/Rotations/Melee/Ninja/rurunNIN.cs")]
 public sealed class rurunNIN : NinjaRotation
 {
-	protected override bool GeneralGCD(out IAction? act)
-	{
-		// Avoid interrupting active mudra execution while we build out ninjutsu later
-		if (IsExecutingMudra)
-		{
-			return base.GeneralGCD(out act);
-		}
+    protected override bool GeneralGCD(out IAction? act)
+    {
+        act = null;
 
-		// Step 3: Spend Kazematoi on Aeolian Edge if we have at least 1 stack (or if Armor Crush isn't unlocked yet)
-		if (AeolianEdgePvE.EnoughLevel)
-		{
-			if (!ArmorCrushPvE.EnoughLevel)
-			{
-				if (AeolianEdgePvE.CanUse(out act))
-				{
-					return true;
-				}
-			}
-			else if (Kazematoi > 0 && AeolianEdgePvE.CanUse(out act))
-			{
-				return true;
-			}
+        // Don't interrupt an active mudra sequence
+        if (IsExecutingMudra)
+        {
+            return base.GeneralGCD(out act);
+        }
 
-			// Otherwise build Kazematoi with Armor Crush (avoiding overcapping past 5 stacks)
-			if (Kazematoi < 5 && ArmorCrushPvE.CanUse(out act))
-			{
-				return true;
-			}
-		}
+        // Combo finisher: pick Armor Crush or Aeolian Edge based on Kazematoi
+        if (ComboFinisher(out act))
+        {
+            return true;
+        }
 
-		// Step 2: Combo follow-up from Spinning Edge
-		if (GustSlashPvE.CanUse(out act))
-		{
-			return true;
-		}
+        // Combo step 2, then step 1
+        if (GustSlashPvE.CanUse(out act))
+        {
+            return true;
+        }
 
-		// Step 1: Base combo starter
-		if (SpinningEdgePvE.CanUse(out act))
-		{
-			return true;
-		}
+        if (SpinningEdgePvE.CanUse(out act))
+        {
+            return true;
+        }
 
-		return base.GeneralGCD(out act);
-	}
+        // Out of melee range: keep GCD rolling
+        if (ThrowingDaggerPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        return base.GeneralGCD(out act);
+    }
+
+    private bool ComboFinisher(out IAction? act)
+    {
+        act = null;
+
+        bool hasArmorCrush = ArmorCrushPvE.EnoughLevel;
+
+        // Armor Crush grants 2 stacks, so only use it with room for both
+        bool wantArmorCrush = hasArmorCrush && Kazematoi <= 3 && Kazematoi == 0;
+
+        if (wantArmorCrush && ArmorCrushPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        // Spend a stack (or just use it as the only finisher at low level)
+        return AeolianEdgePvE.CanUse(out act);
+    }
 }
