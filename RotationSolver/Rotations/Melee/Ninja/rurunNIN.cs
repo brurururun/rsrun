@@ -1,6 +1,7 @@
 namespace RotationSolver.Rotations.Melee.Ninja;
 
-[Rotation("rurunNIN", CombatType.PvE, GameVersion = "7.58")]
+[Rotation("rurunNIN", CombatType.PvE, GameVersion = "7.58", RotationType = RotationType.Reborn, Description =
+"Personal Ninja rotation. Currently runs the Spinning Edge, Gust Slash, Aeolian Edge/Armor Crush combo with Kazematoi management.")]
 [SourceCode(Path = "main/Rotations/Melee/Ninja/rurunNIN.cs")]
 public sealed class rurunNIN : NinjaRotation
 {
