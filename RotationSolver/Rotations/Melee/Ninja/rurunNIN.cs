@@ -26,6 +26,12 @@ public sealed class rurunNIN : NinjaRotation
     // Start Suiton prep once Kunai's Bane has less than this many seconds of cooldown left
     private const float SuitonPrepWindow = 22f;
 
+    // Odd windows start this many seconds before Kunai's Bane is ready, so the lead GCD runs while it finishes
+    private const float OddLeadSeconds = 2.5f;
+
+    // Even windows start with Dokumori + Kunai's Bane weaves, so they start almost on cooldown
+    private const float EvenLeadSeconds = 0.5f;
+
     // Minimum seconds between two scripted windows (guards against re-triggering a failed window)
     private const double MinWindowGap = 25;
 
@@ -37,6 +43,9 @@ public sealed class rurunNIN : NinjaRotation
 
     // A ninjutsu aim that never started is dropped after this many seconds
     private const double StaleAimSeconds = 4;
+
+    // A half-pressed mudra with no aim is finished after this many seconds
+    private const double OrphanMudraSeconds = 0.7;
 
     private sealed class Step
     {
@@ -76,6 +85,7 @@ public sealed class rurunNIN : NinjaRotation
     private int _raijuAtStep;
     private int _gcdCountAtStep;
     private bool _cdAtStart;
+    private bool _ninjutsuDone;
     private string _skipped = "";
     private bool _wasDead;
     private bool _realign;
@@ -83,7 +93,10 @@ public sealed class rurunNIN : NinjaRotation
     private int _gcdCount;
     private float _prevWeaponRemain;
     private DateTime _aimSince = DateTime.UtcNow;
+    private DateTime _clearTime = DateTime.MinValue;
     private string _clearReason = "";
+    private DateTime? _orphanSince;
+    private bool _mudraStarted;
 
     private bool KunaisBaneReadySoon =>
         !KunaisBanePvE.Cooldown.IsCoolingDown || KunaisBanePvE.Cooldown.WillHaveOneCharge(OpenerReadyWindow);
@@ -105,7 +118,7 @@ public sealed class rurunNIN : NinjaRotation
     // Buff Rush opener
     private List<Step> BuildOpenerSteps() => new()
     {
-        new(StepKind.Ninjutsu, () => SuitonPvE, 12),
+        new(StepKind.Ninjutsu, () => SuitonPvE, 12, needs: () => !IsShadowWalking),
         new(StepKind.Ability, () => KassatsuPvE, 3),
         new(StepKind.Gcd, () => SpinningEdgePvE, 5),
         new(StepKind.Ability, () => DokumoriPvE, 4, skipChecks: true),
@@ -190,13 +203,15 @@ public sealed class rurunNIN : NinjaRotation
 
     public override void DisplayRotationStatus()
     {
+        double clearAgo = _clearTime == DateTime.MinValue ? -1 : (DateTime.UtcNow - _clearTime).TotalSeconds;
+
         ImGui.Text($"Sequence: {_windowName} | {_state}, step {_step}/{_steps?.Count ?? 0}");
         ImGui.Text($"Skipped steps: {_skipped}");
         ImGui.Text($"Realign pending: {_realign}");
         ImGui.Text($"Ninjutsu aim: {_ninActionAim}");
         ImGui.Text($"Ninjutsu ID: {AdjustId(ActionID.NinjutsuPvE)}");
-        ImGui.Text($"Executing mudra: {IsExecutingMudra}");
-        ImGui.Text($"Last aim clear: {_clearReason}");
+        ImGui.Text($"Executing mudra: {IsExecutingMudra} | Mudra started: {_mudraStarted} | Orphan since: {_orphanSince?.ToString("HH:mm:ss") ?? "-"}");
+        ImGui.Text($"Last aim clear: {_clearReason} ({clearAgo:0.0}s ago)");
         ImGui.Text($"GCD count: {_gcdCount}");
         ImGui.Text($"Ten charges: {TenPvE.Cooldown.CurrentCharges}/{TenPvE.Cooldown.MaxCharges} | Kassatsu: {HasKassatsu}");
         ImGui.Text($"NoNinjutsu: {NoNinjutsu} | ShadowWalker: {IsShadowWalking} | KB on target: {InTrickAttack}");
@@ -219,6 +234,7 @@ public sealed class rurunNIN : NinjaRotation
         {
             _ninActionAim = act;
             _aimSince = DateTime.UtcNow;
+            _mudraStarted = false;
         }
     }
 
@@ -227,19 +243,48 @@ public sealed class rurunNIN : NinjaRotation
         if (_ninActionAim != null)
         {
             _clearReason = $"{_ninActionAim} <- {why}";
+            _clearTime = DateTime.UtcNow;
             _lastNinActionAim = _ninActionAim;
             _ninActionAim = null;
         }
+
+        _mudraStarted = false;
     }
 
+    // An aim is finished when its mudras were pressed and the ninjutsu state is back to normal,
+    // or when its requirement vanished before any mudra started
     private void ClearFinishedNinjutsu()
     {
-        if (IsLastAction(false, FumaShurikenPvE, KatonPvE, RaitonPvE, HyotonPvE, DotonPvE, SuitonPvE)
-            || (IsShadowWalking && _ninActionAim == SuitonPvE)
-            || (_ninActionAim == HyoshoRanryuPvE && IsLastGCD(false, HyoshoRanryuPvE))
-            || (_ninActionAim == HyoshoRanryuPvE && !HasKassatsu))
+        if (_ninActionAim == null)
         {
-            ClearNinjutsu("finished");
+            _mudraStarted = false;
+            return;
+        }
+
+        if (!NoActiveNinjutsu)
+        {
+            _mudraStarted = true;
+            return;
+        }
+
+        if (_mudraStarted)
+        {
+            _ninjutsuDone = true;
+            ClearNinjutsu("mudra done");
+            return;
+        }
+
+        if (_ninActionAim == SuitonPvE && IsShadowWalking)
+        {
+            _ninjutsuDone = true;
+            ClearNinjutsu("already shadow walker");
+            return;
+        }
+
+        if (_ninActionAim == HyoshoRanryuPvE && !HasKassatsu)
+        {
+            _ninjutsuDone = true;
+            ClearNinjutsu("no kassatsu");
         }
     }
     #endregion
@@ -295,6 +340,51 @@ public sealed class rurunNIN : NinjaRotation
         SetNinjutsu(RaitonPvE);
         return true;
     }
+
+    // A half-pressed mudra with no aim would freeze the rotation until the mudra timer runs out; finish it instead
+    private bool FinishOrphanMudra(out IAction? act)
+    {
+        act = null;
+
+        if (_ninActionAim != null || NoActiveNinjutsu || HasTenChiJin || RabbitMediumCurrent)
+        {
+            return false;
+        }
+
+        if (_orphanSince == null || (DateTime.UtcNow - _orphanSince.Value).TotalSeconds < OrphanMudraSeconds)
+        {
+            return false;
+        }
+
+        // Kassatsu is up: continue as Hyosho so it isn't wasted on a plain ninjutsu
+        if (HasKassatsu)
+        {
+            SetNinjutsu(HyoshoRanryuPvE);
+            return false;
+        }
+
+        if (RaitonCurrent && RaitonPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        if (SuitonCurrent && SuitonPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        if (HyoshoRanryuCurrent && HyoshoRanryuPvE.CanUse(out act, skipAoeCheck: true))
+        {
+            return true;
+        }
+
+        if (FumaShurikenCurrent && FumaShurikenPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        return false;
+    }
     #endregion
 
     #region Sequence Control
@@ -313,6 +403,15 @@ public sealed class rurunNIN : NinjaRotation
     protected override void OnFrameUpdate()
     {
         TrackGcds();
+
+        if (NoActiveNinjutsu || _ninActionAim != null)
+        {
+            _orphanSince = null;
+        }
+        else
+        {
+            _orphanSince ??= DateTime.UtcNow;
+        }
 
         if (IsInCountdown)
         {
@@ -359,7 +458,8 @@ public sealed class rurunNIN : NinjaRotation
         if (_state == OpenerState.Done && HasHostilesInMaxRange)
         {
             // Drop an aim that never started (for example no Ten charge available)
-            if (_ninActionAim != null && NoActiveNinjutsu && (DateTime.UtcNow - _aimSince).TotalSeconds > StaleAimSeconds)
+            if (_ninActionAim != null && NoActiveNinjutsu && !_mudraStarted
+                && (DateTime.UtcNow - _aimSince).TotalSeconds > StaleAimSeconds)
             {
                 ClearNinjutsu("stale aim");
             }
@@ -383,7 +483,7 @@ public sealed class rurunNIN : NinjaRotation
         ClearNinjutsu("reset");
     }
 
-    // Starts an odd or even window when Kunai's Bane is ready and Shadow Walker is up
+    // Starts an odd or even window when Kunai's Bane is (almost) ready and Shadow Walker is up
     private void TryStartWindow()
     {
         if (_ninActionAim != null || !NoActiveNinjutsu || IsExecutingMudra || HasTenChiJin)
@@ -391,7 +491,7 @@ public sealed class rurunNIN : NinjaRotation
             return;
         }
 
-        if (!KunaisBanePvE.EnoughLevel || KunaisBanePvE.Cooldown.IsCoolingDown || !IsShadowWalking)
+        if (!KunaisBanePvE.EnoughLevel || !IsShadowWalking)
         {
             return;
         }
@@ -402,6 +502,16 @@ public sealed class rurunNIN : NinjaRotation
         }
 
         bool even = DokumoriPvE.EnoughLevel && !DokumoriPvE.Cooldown.IsCoolingDown;
+        float lead = even ? EvenLeadSeconds : OddLeadSeconds;
+
+        bool kunaiReady = !KunaisBanePvE.Cooldown.IsCoolingDown
+            || KunaisBanePvE.Cooldown.WillHaveOneCharge(lead);
+
+        if (!kunaiReady)
+        {
+            return;
+        }
+
         _steps = even ? BuildEvenSteps() : BuildOddSteps();
         _windowName = even ? "Even (2m)" : "Odd (1m)";
         BeginSequence();
@@ -498,6 +608,7 @@ public sealed class rurunNIN : NinjaRotation
         _ninkiAtStep = Ninki;
         _raijuAtStep = RaijuStacks;
         _gcdCountAtStep = _gcdCount;
+        _ninjutsuDone = false;
 
         var cur = _steps != null && _step < _steps.Count ? _steps[_step] : null;
         _cdAtStart = cur is { Kind: StepKind.Ability, Action: not null } && OnCooldownForGood(cur.Action());
@@ -529,6 +640,11 @@ public sealed class rurunNIN : NinjaRotation
             return age > 0.1 && _gcdCount > _gcdCountAtStep;
         }
 
+        if (s.Kind == StepKind.Ninjutsu)
+        {
+            return _ninjutsuDone || (s.Action != null && IsLastAction(false, s.Action()));
+        }
+
         if (s.SpendsNinki)
         {
             return Ninki < _ninkiAtStep;
@@ -540,6 +656,26 @@ public sealed class rurunNIN : NinjaRotation
         }
 
         return s.Action != null && IsLastAction(false, s.Action());
+    }
+
+    // While an oGCD step waits, offer the next planned GCD (if it completes by action) so RSR can weave properly
+    private bool PeekNextGcd(out IAction? act)
+    {
+        act = null;
+
+        if (_steps == null || _step + 1 >= _steps.Count)
+        {
+            return false;
+        }
+
+        var next = _steps[_step + 1];
+
+        if (next.Kind == StepKind.Gcd && next.Action != null && !next.SpendsRaiju)
+        {
+            return next.Action().CanUse(out act);
+        }
+
+        return false;
     }
     #endregion
 
@@ -833,6 +969,11 @@ public sealed class rurunNIN : NinjaRotation
             return true;
         }
 
+        if (FinishOrphanMudra(out act))
+        {
+            return true;
+        }
+
         if (_ninActionAim != null)
         {
             if (DoHyoshoRanryu(out act))
@@ -888,10 +1029,10 @@ public sealed class rurunNIN : NinjaRotation
 
         double stepAge = (DateTime.UtcNow - _stepStart).TotalSeconds;
 
-        // An oGCD step holds the filler GCD only briefly, then the rotation keeps moving
+        // An oGCD step waits: offer the next planned GCD so RSR can weave, otherwise hold briefly
         if (CurrentStep is { Kind: StepKind.Ability } && stepAge < AbilityHoldSeconds)
         {
-            return false;
+            return PeekNextGcd(out act);
         }
 
         // Hold the filler briefly while a sequence GCD/ninjutsu step waits to become usable
