@@ -1,6 +1,6 @@
 namespace RotationSolver.Rotations.Melee.Ninja;
 
-[Rotation("rurunNIN", CombatType.PvE, GameVersion = "7.58", RotationType = RotationType.Custom)]
+[Rotation("rurunNIN", CombatType.PvE, GameVersion = "7.58")]
 [SourceCode(Path = "main/Rotations/Melee/Ninja/rurunNIN.cs")]
 public sealed class rurunNIN : NinjaRotation
 {
