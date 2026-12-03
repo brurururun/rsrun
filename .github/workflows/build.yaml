@@ -37,3 +37,11 @@ jobs:
         run: |
           dotnet build --no-restore -c Release RotationSolver/RotationSolver.csproj
           dotnet build --no-restore -c Release RotationSolver.GameData/RotationSolver.GameData.csproj
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: rsr-build
+          path: |
+            **/bin/Release/**
+          if-no-files-found: error
+          
