@@ -23,11 +23,15 @@ public sealed class rurunNIN : NinjaRotation
     // The opener reaches Kunai's Bane about 9s in, so only start it if Kunai's Bane is up within this many seconds
     private const float OpenerReadyWindow = 10f;
 
-    // Start Suiton prep once Kunai's Bane has less than this many seconds of cooldown left
-    private const float SuitonPrepWindow = 22f;
+    // Start Suiton prep once Kunai's Bane has less than this many seconds of cooldown left.
+    // Shadow Walker lasts 20s and Suiton lands ~4s after starting, so 18 leaves ~6s of slack after Kunai's Bane is ready.
+    private const float SuitonPrepWindow = 18f;
 
     // Minimum seconds between two scripted windows (guards against re-triggering a failed window)
     private const double MinWindowGap = 25;
+
+    // Optional oGCD steps that have not fired this many seconds after starting are skipped as "late"
+    private const double OptionalAbilityWindow = 1.3;
 
     private sealed class Step
     {
@@ -39,10 +43,13 @@ public sealed class rurunNIN : NinjaRotation
         public bool SkipChecks { get; }
         public Func<bool>? Needs { get; }
         public bool PreferPhantom { get; }
+        public bool Optional { get; }
+        public double NeedsDelay { get; }
 
         public Step(StepKind kind, Func<IBaseAction>? action, double timeout,
             bool spendsNinki = false, bool spendsRaiju = false, bool skipChecks = false,
-            Func<bool>? needs = null, bool preferPhantom = false)
+            Func<bool>? needs = null, bool preferPhantom = false,
+            bool optional = false, double needsDelay = 0.15)
         {
             Kind = kind;
             Action = action;
@@ -52,6 +59,8 @@ public sealed class rurunNIN : NinjaRotation
             SkipChecks = skipChecks;
             Needs = needs;
             PreferPhantom = preferPhantom;
+            Optional = optional;
+            NeedsDelay = needsDelay;
         }
     }
 
@@ -78,7 +87,9 @@ public sealed class rurunNIN : NinjaRotation
         !KunaisBanePvE.Cooldown.IsCoolingDown || KunaisBanePvE.Cooldown.WillHaveOneCharge(OpenerReadyWindow);
 
     private static new int RaijuStacks => StatusHelper.PlayerStatusStack(true, StatusID.RaijuReady);
-    private bool HasTenCharge => TenPvE.Cooldown.CurrentCharges > 0 || HasKassatsu;
+
+    private bool HasTenCharge =>
+        TenPvE.Cooldown.CurrentCharges > 0 || HasKassatsu || TenPvE.CanUse(out _, usedUp: true);
 
     // Forked Raiju only when RSR allows it right now; otherwise Fleeting Raiju
     private IBaseAction RaijuAction =>
@@ -120,17 +131,17 @@ public sealed class rurunNIN : NinjaRotation
         new(StepKind.Filler, null, 5),
         new(StepKind.Ability, () => KunaisBanePvE, 3, skipChecks: true),
         new(StepKind.Ninjutsu, () => HyoshoRanryuPvE, 12, needs: () => HasKassatsu),
-        new(StepKind.Ability, () => DreamWithinADreamPvE, 3, needs: () => !DreamWithinADreamPvE.Cooldown.IsCoolingDown),
+        new(StepKind.Ability, () => DreamWithinADreamPvE, 3, needs: () => !DreamWithinADreamPvE.Cooldown.IsCoolingDown, optional: true),
         new(StepKind.Ninjutsu, () => RaitonPvE, 12, needs: () => HasTenCharge),
-        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
-        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
+        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0, needsDelay: 0.8),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50, optional: true),
         new(StepKind.Ninjutsu, () => RaitonPvE, 12, needs: () => HasTenCharge),
-        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
-        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
+        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0, needsDelay: 0.8),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50, optional: true),
         new(StepKind.Filler, null, 5, preferPhantom: true),
-        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50, optional: true),
         new(StepKind.Filler, null, 5),
-        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50, optional: true),
     };
 
     // Even (2m) window: Dokumori + Kunai's Bane > Hyosho > DWaD > Raiton > TCJ > Meisui > Raiju > Zesho > Tenri > Raiton > Raiju x2 > extra GCDs
@@ -139,23 +150,23 @@ public sealed class rurunNIN : NinjaRotation
         new(StepKind.Ability, () => DokumoriPvE, 4, skipChecks: true),
         new(StepKind.Ability, () => KunaisBanePvE, 3, skipChecks: true),
         new(StepKind.Ninjutsu, () => HyoshoRanryuPvE, 12, needs: () => HasKassatsu),
-        new(StepKind.Ability, () => DreamWithinADreamPvE, 3, needs: () => !DreamWithinADreamPvE.Cooldown.IsCoolingDown),
+        new(StepKind.Ability, () => DreamWithinADreamPvE, 3, needs: () => !DreamWithinADreamPvE.Cooldown.IsCoolingDown, optional: true),
         new(StepKind.Ninjutsu, () => RaitonPvE, 12, needs: () => HasTenCharge),
         new(StepKind.Ability, () => TenChiJinPvE, 3, needs: () => !TenChiJinPvE.Cooldown.IsCoolingDown),
         new(StepKind.TenChiJin, () => TenChiJinPvE, 8),
-        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki > 50),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki > 50, optional: true),
         new(StepKind.Ability, () => MeisuiPvE, 3),
-        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
-        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
-        new(StepKind.Ability, () => TenriJindoPvE, 3, needs: () => !TenriJindoPvE.Cooldown.IsCoolingDown),
+        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0, needsDelay: 0.8),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50, optional: true),
+        new(StepKind.Ability, () => TenriJindoPvE, 3, needs: () => !TenriJindoPvE.Cooldown.IsCoolingDown, optional: true),
         new(StepKind.Ninjutsu, () => RaitonPvE, 12, needs: () => HasTenCharge),
-        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
-        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0),
-        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
+        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0, needsDelay: 0.8),
+        new(StepKind.Gcd, () => FleetingRaijuPvE, 5, spendsRaiju: true, needs: () => RaijuStacks > 0, needsDelay: 0.8),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50, optional: true),
         new(StepKind.Filler, null, 5),
-        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50, optional: true),
         new(StepKind.Filler, null, 5, preferPhantom: true),
-        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50),
+        new(StepKind.Ability, () => BhavacakraPvE, 3, spendsNinki: true, needs: () => Ninki >= 50, optional: true),
         new(StepKind.Filler, null, 5),
     };
 
@@ -178,6 +189,8 @@ public sealed class rurunNIN : NinjaRotation
         ImGui.Text($"Sequence: {_windowName} | {_state}, step {_step}/{_steps?.Count ?? 0}");
         ImGui.Text($"Skipped steps: {_skipped}");
         ImGui.Text($"Realign pending: {_realign}");
+        ImGui.Text($"Shadow Walker: {IsShadowWalking} | Kassatsu: {HasKassatsu}");
+        ImGui.Text($"Ninki: {Ninki} | Ten charges: {TenPvE.Cooldown.CurrentCharges} | Raiju: {RaijuStacks}");
         ImGui.Text($"Ninjutsu aim: {_ninActionAim}");
         ImGui.Text($"Ninjutsu ID: {AdjustId(ActionID.NinjutsuPvE)}");
         ImGui.Text($"GCD count: {_gcdCount}");
@@ -428,9 +441,17 @@ public sealed class rurunNIN : NinjaRotation
         bool timedOut = age > s.Timeout;
         bool complete = IsStepComplete(s, age);
 
-        if (!complete && !timedOut && s.Needs != null && !s.Needs() && age > 0.8)
+        if (!complete && !timedOut && s.Needs != null && !s.Needs() && age > s.NeedsDelay)
         {
             _skipped += $"[{_step}] {StepName(s)}(n/a) ";
+            AdvanceStep();
+            return;
+        }
+
+        // Optional oGCDs that missed their weave slot are dropped instead of stalling the sequence
+        if (!complete && !timedOut && s.Optional && s.Kind == StepKind.Ability && age > OptionalAbilityWindow)
+        {
+            _skipped += $"[{_step}] {StepName(s)}(late) ";
             AdvanceStep();
             return;
         }
@@ -817,8 +838,8 @@ public sealed class rurunNIN : NinjaRotation
             return base.GeneralGCD(out act);
         }
 
-        // While a sequence waits on an oGCD, don't burn a filler GCD
-        if (CurrentStep is { Kind: StepKind.Ability })
+        // Required oGCD steps (Kunai's Bane, Dokumori, Bunshin, TCJ, Meisui) hold the GCD; optional ones never do
+        if (CurrentStep is { Kind: StepKind.Ability, Optional: false })
         {
             return false;
         }
