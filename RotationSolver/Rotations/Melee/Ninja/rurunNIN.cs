@@ -1008,4 +1008,112 @@ public sealed class rurunNIN : NinjaRotation
 
         if (s != null && !IsExecutingMudra)
         {
-            if (s.Kind == StepKind.Gcd && s.Action != null
+                && (s.Needs == null || s.Needs()))
+            {
+                var a = s.Action();
+
+                if (s.SkipChecks
+                    ? a.CanUse(out act, skipAoeCheck: true, skipStatusProvideCheck: true)
+                    : a.CanUse(out act))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return base.EmergencyGCD(nextGCD, out act);
+    }
+
+    protected override bool GeneralGCD(out IAction? act)
+    {
+        act = null;
+
+        if (_ninActionAim != null || IsExecutingMudra)
+        {
+            return base.GeneralGCD(out act);
+        }
+
+        var s = CurrentStep;
+
+        if (s != null && NoActiveNinjutsu)
+        {
+            // An oGCD step holds the filler GCD briefly so the oGCD can weave first
+            if (s.Kind == StepKind.Ability && !_cdAtStart
+                && (DateTime.UtcNow - _stepStart).TotalSeconds < AbilityHoldSeconds)
+            {
+                return false;
+            }
+
+            if (s.Kind == StepKind.Filler && s.PreferPhantom && PhantomKamaitachiPvE.CanUse(out act))
+            {
+                return true;
+            }
+        }
+
+        // Uptime: out of melee range but a target is in range, so queue Raiton
+        if (!HasHostilesInRange && HasHostilesInMaxRange && QueueUptimeRaiton())
+        {
+            return base.GeneralGCD(out act);
+        }
+
+        if (PhantomKamaitachiPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        if (RaijuStacks > 0 && _state != OpenerState.Running && FleetingRaijuPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        // AoE combo
+        if (HakkeMujinsatsuPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        if (DeathBlossomPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        // Single target combo: Armor Crush to refill Kazematoi, Aeolian Edge to spend it
+        if (Kazematoi == 0)
+        {
+            if (ArmorCrushPvE.CanUse(out act))
+            {
+                return true;
+            }
+
+            if (AeolianEdgePvE.CanUse(out act))
+            {
+                return true;
+            }
+        }
+        else
+        {
+            if (AeolianEdgePvE.CanUse(out act))
+            {
+                return true;
+            }
+
+            if (ArmorCrushPvE.CanUse(out act))
+            {
+                return true;
+            }
+        }
+
+        if (GustSlashPvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        if (SpinningEdgePvE.CanUse(out act))
+        {
+            return true;
+        }
+
+        return base.GeneralGCD(out act);
+    }
+    #endregion
+}
