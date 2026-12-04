@@ -2,10 +2,10 @@ using System.Numerics;
 
 namespace RotationSolver.Rotations.Healer.Scholar;
 
-[Rotation("Default PVP", CombatType.PvP, GameVersion = "7.58", RotationType = RotationType.Reborn)]
-[SourceCode(Path = "main/Rotations/Healer/Scholar/SCH_Default.PVP.cs")]
-
-public class SCH_DefaultPVP : ScholarRotation
+[Rotation("rurunSCH PvP", CombatType.PvP, GameVersion = "7.58", RotationType = RotationType.Reborn, Description =
+"Personal Scholar PvP rotation. Biolysis on the best enemy cluster, Deployment Tactics only to spread Biolysis, Expedient held for Biolysis, no Adloquium under Recitation.")]
+[SourceCode(Path = "main/Rotations/Healer/Scholar/rurunSCH_PvP.cs")]
+public sealed class rurunSCH_PvP : ScholarRotation
 {
     #region Configurations
     [RotationConfig(CombatType.PvP, Name = "Use Expedient to buff Biolysis (and hold Biolysis for it)")]
